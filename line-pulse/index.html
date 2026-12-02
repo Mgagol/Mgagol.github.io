@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Line Pulse</title>
+<style>
+  :root { --fg:#fff; --muted:rgba(255,255,255,.65); --accent:#ff4f8b; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#140c2b; color:var(--fg); overflow:hidden;
+    font-family: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; -webkit-user-select:none; user-select:none;
+    touch-action:none; }
+  canvas { display:block; width:100vw; height:100vh; }
+  .overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:16px;
+    background:rgba(10,6,25,.55); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+  .hidden { display:none !important; }
+  .card { width:100%; max-width:420px; text-align:center; }
+  h1 { font-size:44px; letter-spacing:.18em; margin:0 0 4px; font-weight:800; }
+  h2 { font-size:30px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 22px; font-size:15px; line-height:1.4; }
+  button, .btn { display:block; width:100%; padding:14px 16px; margin:10px 0; border-radius:14px; border:0;
+    font-family:inherit; font-size:16px; font-weight:600; line-height:1.2; color:#fff; cursor:pointer; background:rgba(255,255,255,.12); }
+  button.primary, .btn.primary { background:var(--accent); box-shadow:0 6px 24px rgba(255,79,139,.4); }
+  button:hover, .btn:hover { filter:brightness(1.12); }
+  .row { display:flex; gap:8px; margin:14px 0 6px; }
+  .row button { margin:0; padding:10px 6px; font-size:14px; }
+  .row button.on { background:#fff; color:#1a1030; }
+  .opts { display:flex; flex-direction:column; gap:10px; margin-top:14px; font-size:14px; color:var(--muted); text-align:left; }
+  .opts label { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+  .opts input[type=range] { flex:1; }
+  .tip { font-size:13px; color:var(--muted); margin-top:16px; line-height:1.45; }
+  kbd { background:rgba(255,255,255,.15); padding:1px 6px; border-radius:5px; font-family:inherit; }
+  #hud { position:fixed; top:0; left:0; right:0; padding:14px 16px; display:flex; align-items:center; gap:12px;
+    pointer-events:none; font-weight:700; text-shadow:0 1px 4px rgba(0,0,0,.4); }
+  #bar { flex:1; height:6px; border-radius:3px; background:rgba(255,255,255,.2); overflow:hidden; }
+  #fill { height:100%; width:0; background:#fff; }
+  #hint { position:fixed; left:0; right:0; bottom:16%; text-align:center; font-size:20px; font-weight:700;
+    pointer-events:none; animation:blink 1.2s ease-in-out infinite; text-shadow:0 2px 8px rgba(0,0,0,.5); }
+  @keyframes blink { 50% { opacity:.35; } }
+  #loadbar { height:6px; border-radius:3px; background:rgba(255,255,255,.2); overflow:hidden; margin-top:16px; }
+  #loadfill { height:100%; width:0; background:var(--accent); transition:width .15s; }
+  .big { font-size:64px; font-weight:800; margin:4px 0; }
+  #drop { position:fixed; inset:12px; border:3px dashed #fff; border-radius:24px; display:flex; align-items:center;
+    justify-content:center; font-size:24px; font-weight:700; background:rgba(0,0,0,.5); pointer-events:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" class="hidden"><span id="pct">0%</span><div id="bar"><div id="fill"></div></div><span id="gems">◆ 0/0</span></div>
+<div id="hint" class="hidden">Tap to start</div>
+
+<div id="menu" class="overlay">
+  <div class="card">
+    <h1>LINE PULSE</h1>
+    <p class="sub">Tap to turn on every beat.<br>The level is built from the song you load.</p>
+    <button id="btnSaved" class="primary hidden">▶ Play saved song</button>
+    <label class="btn" id="btnLoad">🎵 Load a song (MP3 / M4A / WAV)<input id="file" type="file" accept="audio/*" hidden></label>
+    <button id="btnDemo">Play demo track</button>
+    <div class="row" id="diff">
+      <button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button>
+    </div>
+    <div class="opts">
+      <label><span>Timing offset</span><input id="offset" type="range" min="-200" max="200" step="5" value="0"><span id="offv">0 ms</span></label>
+      <label><span>Auto-play (watch the level)</span><input id="auto" type="checkbox"></label>
+    </div>
+    <p class="tip">Turn with <kbd>tap</kbd>, <kbd>click</kbd> or <kbd>Space</kbd>. Pause with <kbd>P</kbd>.<br>
+      Your song stays in this browser only, so next time it's one tap away.</p>
+  </div>
+</div>
+
+<div id="loading" class="overlay hidden">
+  <div class="card"><h2 id="loadtxt">Analyzing beats…</h2><div id="loadbar"><div id="loadfill"></div></div></div>
+</div>
+
+<div id="over" class="overlay hidden">
+  <div class="card">
+    <h2 id="overTitle">Game over</h2>
+    <div class="big" id="overPct">0%</div>
+    <p class="sub" id="overSub"></p>
+    <button id="btnCheckpoint" class="primary">Retry from checkpoint</button>
+    <button id="btnRestart">Restart</button>
+    <button id="btnMenu">Menu</button>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="card"><h2>Paused</h2><p class="sub">Tap or press Space to continue</p>
+    <button id="btnPauseMenu">Quit to menu</button></div>
+</div>
+
+<div id="drop" class="hidden">Drop your song here</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ================= Audio ================= */
+let actx = null;
+function getCtx() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function decode(ctx, ab) {
+  return new Promise((res, rej) => {
+    const p = ctx.decodeAudioData(ab, res, rej);
+    if (p && p.then) p.then(res, rej);
+  });
+}
+
+/* ---- Saved song (IndexedDB, this browser only) ---- */
+const DB = {
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('line-pulse', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('songs');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  async put(val) {
+    try { const db = await this.open(); await new Promise((res, rej) => {
+      const tx = db.transaction('songs', 'readwrite'); tx.objectStore('songs').put(val, 'last');
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) {}
+  },
+  async get() {
+    try { const db = await this.open(); return await new Promise((res) => {
+      const r = db.transaction('songs').objectStore('songs').get('last');
+      r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); } catch (e) { return null; }
+  }
+};
+
+/* ---- Demo track synthesized in code ---- */
+function makeDemoBuffer(ctx) {
+  const sr = ctx.sampleRate, bpm = 124, B = 60 / bpm, bars = 28, dur = bars * 4 * B + 2.5;
+  const n = Math.floor(dur * sr), m = new Float32Array(n);
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 2 - 1; };
+  const put = (t, len, fn) => { const s0 = Math.floor(t * sr), L = Math.floor(len * sr);
+    for (let i = 0; i < L && s0 + i < n; i++) m[s0 + i] += fn(i / sr); };
+  const kick = t => { let ph = 0; put(t, 0.4, x => { const f = 45 + 110 * Math.exp(-x * 28); ph += 2 * Math.PI * f / sr;
+    return Math.sin(ph) * Math.exp(-x * 7) * 0.9; }); };
+  const snare = t => put(t, 0.25, x => (rnd() * 0.5 * Math.exp(-x * 16) + Math.sin(2 * Math.PI * 190 * x) * 0.3 * Math.exp(-x * 25)) * 0.6);
+  let lastN = 0; const hat = (t, a = 0.1) => put(t, 0.06, x => { const r = rnd(); const v = r - lastN; lastN = r; return v * a * Math.exp(-x * 70); });
+  const bass = (t, f, len) => put(t, len, x => { const e = Math.min(1, x * 80) * Math.exp(-x * 1.5) * Math.min(1, (len - x) / 0.03);
+    const p = 2 * Math.PI * f * x; return (Math.sin(p) + 0.5 * Math.sin(2 * p) + 0.25 * Math.sin(3 * p)) * 0.2 * e; });
+  const pluck = (t, f, a = 0.16) => put(t, 0.6, x => { const p = 2 * Math.PI * f * x;
+    return (Math.sin(p) + 0.3 * Math.sin(2 * p) + 0.1 * Math.sin(3 * p)) * a * Math.exp(-x * 7) * Math.min(1, x * 300); });
+  const pad = (t, fs, len) => put(t, len, x => { const e = Math.min(1, x / 0.6) * Math.min(1, (len - x) / 0.6); let s = 0;
+    for (const f of fs) s += Math.sin(2 * Math.PI * f * x) + Math.sin(2 * Math.PI * f * 1.004 * x); return s * 0.022 * e; });
+  const chords = [[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 293.66]];
+  const roots = [110, 87.31, 130.81, 98];
+  const scale = [440, 523.25, 587.33, 659.25, 783.99, 880];
+  const arp = [0, 1, 2, 1, 0, 2, 1, 2];
+  const mel = [0, 0.75, 1.5, 2, 3, 3.5];
+  for (let b = 0; b < bars; b++) {
+    const t0 = b * 4 * B, c = b % 4;
+    const full = (b >= 12 && b < 20) || (b >= 24);
+    const groove = b >= 4 && b < 20 || b >= 24;
+    const breakdown = b >= 20 && b < 24;
+    pad(t0, chords[c], 4 * B + 0.4);
+    for (let i = 0; i < 8; i++) pluck(t0 + i * B / 2, chords[c][arp[i]] * 2, full ? 0.11 : 0.08);
+    if (groove) {
+      for (let i = 0; i < 4; i++) kick(t0 + i * B);
+      for (let i = 0; i < 4; i++) hat(t0 + i * B + B / 2);
+      bass(t0, roots[c], 2 * B - 0.02); bass(t0 + 2 * B, roots[c], 2 * B - 0.02);
+    }
+    if (breakdown) kick(t0);
+    if (full) {
+      snare(t0 + B); snare(t0 + 3 * B);
+      for (const o of mel) pluck(t0 + o * B, scale[Math.floor((rnd() + 1) * 3) % scale.length], 0.15);
+    }
+  }
+  kick(bars * 4 * B); pad(bars * 4 * B, chords[0], 2.2);
+  let peak = 0; for (let i = 0; i < n; i++) { m[i] = Math.tanh(m[i] * 1.2); peak = Math.max(peak, Math.abs(m[i])); }
+  const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = m[i] / peak * 0.85;
+  return buf;
+}
+
+/* ================= Beat analysis ================= */
+function makeFFT(N) {
+  const levels = Math.log2(N), rev = new Uint32Array(N);
+  for (let i = 0; i < N; i++) { let r = 0, x = i; for (let j = 0; j < levels; j++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+  const cs = new Float32Array(N / 2), sn = new Float32Array(N / 2);
+  for (let i = 0; i < N / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / N); sn[i] = Math.sin(2 * Math.PI * i / N); }
+  return (re, im) => {
+    for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= N; size <<= 1) {
+      const half = size >> 1, step = N / size;
+      for (let i = 0; i < N; i += size) for (let j = 0, k = 0; j < half; j++, k += step) {
+        const a = i + j, b = a + half;
+        const tr = re[b] * cs[k] + im[b] * sn[k], ti = -re[b] * sn[k] + im[b] * cs[k];
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  };
+}
+
+async function analyze(buffer, onProgress) {
+  const sr = buffer.sampleRate, len = buffer.length, chs = buffer.numberOfChannels;
+  const mono = new Float32Array(len);
+  for (let c = 0; c < chs; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / chs; }
+  const N = 1024, hop = Math.round(sr * 0.01), frames = Math.max(1, Math.floor((len - N) / hop));
+  const fft = makeFFT(N), win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  const re = new Float32Array(N), im = new Float32Array(N), prev = new Float32Array(N / 2);
+  const flux = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const o = f * hop;
+    for (let i = 0; i < N; i++) { re[i] = mono[o + i] * win[i]; im[i] = 0; }
+    fft(re, im);
+    let sum = 0;
+    for (let k = 1; k < N / 2; k++) {
+      const mg = Math.log1p(Math.hypot(re[k], im[k]) * 4);
+      const d = mg - prev[k]; if (d > 0) sum += d; prev[k] = mg;
+    }
+    flux[f] = sum;
+    if (f % 600 === 0) { onProgress(f / frames); await new Promise(r => setTimeout(r, 0)); }
+  }
+  const sorted = Array.from(flux).sort((a, b) => a - b);
+  const p99 = sorted[Math.floor(sorted.length * 0.99)] || 1;
+  const pulse = new Float32Array(frames);
+  let env = 0;
+  for (let f = 0; f < frames; f++) { flux[f] = Math.min(1.5, flux[f] / p99); env = Math.max(flux[f], env * 0.9); pulse[f] = env; }
+  onProgress(1);
+  return { hop: hop / sr, offset: (N / 2) / sr, flux, pulse };
+}
+
+function pickTurns(an, minGap, dur) {
+  const f = an.flux, H = an.hop, n = f.length;
+  const pre = new Float64Array(n + 1); for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + f[i];
+  const mean = (a, b) => { a = Math.max(0, a); b = Math.min(n, b); return (pre[b] - pre[a]) / Math.max(1, b - a); };
+  const w = Math.max(1, Math.round(0.05 / H)), w1 = Math.round(0.3 / H), w2 = Math.round(2.5 / H);
+  const G = pre[n] / Math.max(1, n);   // global mean
+  const cands = [];
+  for (let i = w; i < n - w; i++) {
+    const raw = f[i]; if (raw < 0.15 * G) continue;   // silence floor
+    let isMax = true;
+    for (let j = i - w; j <= i + w; j++) if (f[j] > raw || (j < i && f[j] === raw)) { isMax = false; break; }
+    if (!isMax) continue;
+    // adaptive gain: judge each peak against the loudness around it, so quiet parts still get turns
+    const g = mean(i - w2, i + w2) + 0.1 * G;
+    const v = raw / g, m1 = mean(i - w1, i + w1) / g;
+    if (v < m1 * 1.25 + 0.1) continue;
+    const t = i * H + an.offset;
+    if (t < 2 || t > dur - 1) continue;
+    cands.push({ t, i, s: v - m1 });
+  }
+  cands.sort((a, b) => b.s - a.s);
+  const taken = new Uint8Array(n), g = Math.round(minGap / H), out = [];
+  for (const c of cands) {
+    if (taken[c.i]) continue;
+    out.push(c.t);
+    for (let j = Math.max(0, c.i - g); j <= Math.min(n - 1, c.i + g); j++) taken[j] = 1;
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/* ================= Scene ================= */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#140c2b');
+scene.fog = new THREE.Fog(0x140c2b, 28, 60);
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+const CAM_OFF = new THREE.Vector3(-14, 18, -11);
+let viewHalf = 6;
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight, a = w / h;
+  renderer.setSize(w, h, false);
+  viewHalf = Math.max(6, 5.2 / a);
+  cam.left = -viewHalf * a; cam.right = viewHalf * a; cam.top = viewHalf; cam.bottom = -viewHalf;
+  cam.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize); resize();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3060, 0.65));
+const sun = new THREE.DirectionalLight(0xffffff, 0.85); sun.position.set(-4, 10, -2); scene.add(sun);
+
+const DIRS = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)];
+const PALETTES = [
+  { bg: '#1b1035', plat: '#ff4f8b' },
+  { bg: '#0c2840', plat: '#2fd6c3' },
+  { bg: '#2a0f2e', plat: '#ffb347' },
+  { bg: '#0a1530', plat: '#7aa2ff' },
+  { bg: '#1f0a12', plat: '#ff6b4a' },
+].map(p => ({ bg: new THREE.Color(p.bg), plat: new THREE.Color(p.plat) }));
+function paletteAt(t, dur) {
+  const x = Math.max(0, Math.min(0.9999, t / dur)) * (PALETTES.length - 1);
+  const i = Math.floor(x), f = x - i, a = PALETTES[i], b = PALETTES[Math.min(i + 1, PALETTES.length - 1)];
+  return { bg: a.bg.clone().lerp(b.bg, f), plat: a.plat.clone().lerp(b.plat, f) };
+}
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const trailMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x666666 });
+const head = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x999999 }));
+head.scale.setScalar(0.56); scene.add(head);
+
+let levelGroup = new THREE.Group(); scene.add(levelGroup);
+let trailGroup = new THREE.Group(); scene.add(trailGroup);
+
+/* particles */
+const parts = [];
+const partGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+function burst(pos, color, count = 12, power = 4) {
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({ color, transparent: true }));
+    m.position.copy(pos); m.position.y += 0.3;
+    m.userData = { v: new THREE.Vector3((Math.random() - .5) * power, Math.random() * power * 0.9 + 1, (Math.random() - .5) * power), life: 0.7 };
+    scene.add(m); parts.push(m);
+  }
+}
+function updateParts(dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i], u = p.userData;
+    u.life -= dt; u.v.y -= 12 * dt; p.position.addScaledVector(u.v, dt);
+    p.rotation.x += dt * 6; p.rotation.y += dt * 4; p.material.opacity = Math.max(0, u.life / 0.7);
+    if (u.life <= 0) { scene.remove(p); p.material.dispose(); parts.splice(i, 1); }
+  }
+}
+
+/* ================= Level ================= */
+const DIFFS = { easy: { gap: 0.6, v: 6, tol: 0.16 }, normal: { gap: 0.4, v: 7, tol: 0.13 }, hard: { gap: 0.27, v: 8, tol: 0.11 } };
+let difficulty = 'normal';
+let song = null;            // { buffer, name, an }
+let L = null;               // current level
+function disposeGroup(g) {
+  g.traverse(o => { if (o.material && o.material !== trailMat) o.material.dispose(); if (o.geometry && o.geometry !== boxGeo && o.geometry !== partGeo) o.geometry.dispose(); });
+  scene.remove(g);
+}
+
+function buildLevel(times, dur, diff) {
+  disposeGroup(levelGroup); levelGroup = new THREE.Group(); scene.add(levelGroup);
+  const v = diff.v;
+  const nodes = [{ s: 0, p: new THREE.Vector3(0, 0, 0), d: 0 }];
+  for (const t of times) {
+    const last = nodes[nodes.length - 1], s = t * v;
+    const p = last.p.clone().addScaledVector(DIRS[last.d], s - last.s);
+    nodes.push({ s, p, d: 1 - last.d });
+  }
+  const endS = dur * v + 6;
+  const segs = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i], d = DIRS[a.d];
+    const sStart = i === 0 ? -6 : a.s - 0.5;
+    const sEnd = (i + 1 < nodes.length ? nodes[i + 1].s : endS) + 0.5;
+    const len = sEnd - sStart;
+    const c = a.p.clone().addScaledVector(d, (sStart + sEnd) / 2 - a.s);
+    const col = paletteAt(a.s / v, dur).plat;
+    const mesh = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: col }));
+    if (a.d === 0) mesh.scale.set(1, 0.5, len); else mesh.scale.set(len, 0.5, 1);
+    mesh.position.set(c.x, -0.25, c.z); mesh.visible = false;
+    levelGroup.add(mesh);
+    segs.push({ mesh, sStart, sEnd });
+  }
+  // floating decor cubes
+  const decoN = Math.min(600, Math.floor(endS / 1.5) + 40);
+  const deco = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), decoN);
+  const tmp = new THREE.Object3D(), lat = new THREE.Vector3(1, 0, -1).normalize();
+  for (let i = 0; i < decoN; i++) {
+    const s = -10 + Math.random() * (endS + 20), p = pathPosRaw(nodes, s);
+    const side = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 12);
+    tmp.position.copy(p).addScaledVector(lat, side); tmp.position.y = -5 - Math.random() * 12;
+    tmp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    tmp.scale.setScalar(0.4 + Math.random() * 1.4); tmp.updateMatrix();
+    deco.setMatrixAt(i, tmp.matrix);
+    deco.setColorAt(i, paletteAt(s / v, dur).plat.clone().multiplyScalar(0.55 + Math.random() * 0.3));
+  }
+  levelGroup.add(deco);
+  // checkpoints (gems)
+  const gems = [];
+  for (const frac of [0.25, 0.5, 0.75]) {
+    // pick the corner with the longest straight after it, within ~10s of the target time
+    let best = -1, bestGap = 0;
+    for (let i = 1; i < nodes.length - 1; i++) {
+      const t = nodes[i].s / v;
+      if (t < frac * dur || t > frac * dur + 10) continue;
+      if (gems.some(g => g.node >= i)) continue;
+      const gap = (nodes[i + 1].s - nodes[i].s) / v;
+      if (gap > bestGap) { bestGap = gap; best = i; }
+    }
+    if (best > 0 && bestGap >= 0.55) {
+      const i = best;
+      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.32),
+        new THREE.MeshLambertMaterial({ color: 0xffe066, emissive: 0x8a6a00 }));
+      mesh.position.set(nodes[i].p.x, 0.9, nodes[i].p.z); levelGroup.add(mesh);
+      gems.push({ node: i, mesh, got: false });
+    }
+  }
+  // finish gate
+  const endP = pathPosRaw(nodes, dur * v);
+  const gate = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.15, 12, 40), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x888888 }));
+  gate.position.set(endP.x, 1.2, endP.z);
+  gate.rotation.y = nodes[nodes.length - 1].d === 0 ? 0 : Math.PI / 2;
+  levelGroup.add(gate);
+  return { nodes, segs, gems, gate, dur, v, tol: diff.tol * v };
+}
+function pathPosRaw(nodes, s) {
+  let lo = 0, hi = nodes.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nodes[mid].s <= s) lo = mid; else hi = mid - 1; }
+  const n = nodes[lo];
+  return n.p.clone().addScaledVector(DIRS[n.d], s - n.s);
+}
+
+/* ================= Game state ================= */
+let state = 'menu';   // menu | loading | ready | playing | paused | dead | won
+let src = null, gainNode = null, t0ctx = 0, playOffset = 0;
+let k = 0, sMin = 0, checkpoint = 0, curDir = 0;
+let trailVerts = [], curTrail = null;
+let death = null, deadTime = 0;
+let autoplay = false, offsetMs = 0;
+const camTarget = new THREE.Vector3();
+
+function latency() { return (actx ? (actx.outputLatency || actx.baseLatency || 0) : 0) + offsetMs / 1000; }
+function songTime() {
+  if (state === 'playing' || state === 'paused') return actx.currentTime - t0ctx + playOffset - latency();
+  if (state === 'dead') return deadTime;
+  if (state === 'won') return L.dur;
+  return playOffset;
+}
+function newTrail() {
+  curTrail = new THREE.Mesh(boxGeo, trailMat); trailGroup.add(curTrail);
+}
+function setBox(mesh, a, b, w) {
+  mesh.position.set((a.x + b.x) / 2, w / 2, (a.z + b.z) / 2);
+  mesh.scale.set(Math.abs(b.x - a.x) + w, w, Math.abs(b.z - a.z) + w);
+}
+
+function resetRun(j) {
+  stopAudio(true);
+  k = j; sMin = L.nodes[j].s; curDir = L.nodes[j].d;
+  playOffset = sMin / L.v;
+  disposeGroup(trailGroup); trailGroup = new THREE.Group(); scene.add(trailGroup);
+  trailVerts = [L.nodes[j].p.clone()]; newTrail();
+  death = null;
+  for (const g of L.gems) { g.got = g.node <= j && g.got; g.mesh.visible = !g.got; }
+  head.position.set(L.nodes[j].p.x, 0.28, L.nodes[j].p.z);
+  camTarget.copy(head.position).add(new THREE.Vector3(1.5, 0, 1.5)); camTarget.y = 0;
+  state = 'ready';
+  showOnly(null); $('hud').classList.remove('hidden'); hint('Tap to start');
+  updateHud(playOffset);
+}
+
+function startPlay() {
+  const ctx = getCtx();
+  src = ctx.createBufferSource(); src.buffer = song.buffer;
+  gainNode = ctx.createGain(); src.connect(gainNode).connect(ctx.destination);
+  t0ctx = ctx.currentTime + 0.06;
+  src.start(t0ctx, playOffset);
+  state = 'playing'; hint(null);
+}
+function stopAudio(now) {
+  if (!src) return;
+  const s = src, g = gainNode; src = null;
+  try {
+    if (now) s.stop();
+    else { g.gain.setValueAtTime(g.gain.value, actx.currentTime); g.gain.linearRampToValueAtTime(0, actx.currentTime + 0.5); s.stop(actx.currentTime + 0.55); }
+  } catch (e) {}
+}
+
+function headAlivePos(s) {
+  s = Math.max(s, sMin);
+  const n = L.nodes[k], next = L.nodes[k + 1];
+  if (s < n.s) return pathPosRaw(L.nodes, s);
+  let d = s - n.s;
+  if (next) d = Math.min(d, next.s - n.s + 0.3);
+  return n.p.clone().addScaledVector(DIRS[n.d], d);
+}
+
+function turn() {
+  k++; curDir = L.nodes[k].d;
+  const p = L.nodes[k].p;
+  setBox(curTrail, trailVerts[trailVerts.length - 1], p, 0.5);
+  trailVerts.push(p.clone()); newTrail();
+  burst(p, paletteAt(L.nodes[k].s / L.v, L.dur).plat, 10, 3.5);
+  const g = L.gems.find(g => g.node === k);
+  if (g && !g.got) { g.got = true; g.mesh.visible = false; checkpoint = k; burst(p, 0xffe066, 24, 6); }
+}
+
+function die(kind) {
+  const t = songTime();
+  deadTime = t; state = 'dead';
+  const dirIdx = kind === 'wrong' ? 1 - curDir : curDir;
+  death = { p: headAlivePos(t * L.v), d: DIRS[dirIdx].clone(), t: 0, kind, trailStart: trailVerts[trailVerts.length - 1].clone() };
+  if (kind === 'wrong') { setBox(curTrail, death.trailStart, death.p, 0.5); trailVerts.push(death.p.clone()); death.trailStart = death.p.clone(); newTrail(); }
+  stopAudio(false);
+  hint(null);
+  setTimeout(() => { if (state === 'dead') showOver(false); }, 1100);
+}
+
+function win() {
+  state = 'won'; stopAudio(false);
+  for (let i = 0; i < 6; i++) setTimeout(() => burst(head.position, [0xff4f8b, 0x2fd6c3, 0xffe066, 0x7aa2ff][i % 4], 30, 8), i * 150);
+  setTimeout(() => showOver(true), 1300);
+}
+
+function tap() {
+  if (state === 'ready') { startPlay(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state !== 'playing' || autoplay) return;
+  const s = songTime() * L.v, next = L.nodes[k + 1];
+  if (next && Math.abs(s - next.s) <= L.tol) turn();
+  else die('wrong');
+}
+function pause() {
+  if (state !== 'playing') return;
+  state = 'paused'; actx.suspend(); showOnly('pause');
+}
+function resume() {
+  showOnly(null); actx.resume().then(() => { if (state === 'paused') state = 'playing'; });
+}
+
+/* ================= UI ================= */
+function showOnly(id) {
+  for (const o of ['menu', 'loading', 'over', 'pause']) $(o).classList.toggle('hidden', o !== id);
+}
+function hint(text) { const h = $('hint'); h.classList.toggle('hidden', !text); if (text) h.textContent = text; }
+function updateHud(t) {
+  const p = Math.max(0, Math.min(1, t / L.dur));
+  $('pct').textContent = Math.floor(p * 100) + '%';
+  $('fill').style.width = (p * 100) + '%';
+  $('gems').textContent = '◆ ' + L.gems.filter(g => g.got).length + '/' + L.gems.length;
+}
+function showOver(won) {
+  $('hud').classList.add('hidden');
+  const t = won ? L.dur : deadTime;
+  $('overTitle').textContent = won ? 'Level complete!' : 'Game over';
+  $('overPct').textContent = Math.floor(Math.max(0, Math.min(1, t / L.dur)) * 100) + '%';
+  $('overSub').textContent = song.name + ' · ' + difficulty[0].toUpperCase() + difficulty.slice(1) +
+    ' · ◆ ' + L.gems.filter(g => g.got).length + '/' + L.gems.length;
+  $('btnCheckpoint').classList.toggle('hidden', won || checkpoint === 0);
+  showOnly('over');
+}
+function startLevel() {
+  const diff = DIFFS[difficulty];
+  const times = pickTurns(song.an, diff.gap, song.buffer.duration);
+  L = buildLevel(times, song.buffer.duration, diff);
+  checkpoint = 0;
+  if (document.activeElement) document.activeElement.blur();
+  resetRun(0);
+}
+async function prepareSong(buffer, name) {
+  state = 'loading'; showOnly('loading'); $('loadtxt').textContent = 'Analyzing beats…'; $('loadfill').style.width = '0%';
+  const an = await analyze(buffer, p => $('loadfill').style.width = (p * 100).toFixed(0) + '%');
+  song = { buffer, name, an };
+  startLevel();
+}
+async function loadFile(file) {
+  if (!file) return;
+  const ctx = getCtx();
+  state = 'loading'; showOnly('loading'); $('loadtxt').textContent = 'Loading song…'; $('loadfill').style.width = '0%';
+  try {
+    const ab = await file.arrayBuffer();
+    DB.put({ name: file.name, type: file.type, data: ab.slice(0) });
+    const buf = await decode(ctx, ab);
+    await prepareSong(buf, file.name.replace(/\.[^.]+$/, ''));
+    refreshSaved();
+  } catch (e) {
+    alert('Could not read that audio file. Try an MP3, M4A or WAV.');
+    state = 'menu'; showOnly('menu');
+  }
+}
+async function refreshSaved() {
+  const s = await DB.get();
+  const b = $('btnSaved');
+  if (s && s.data) { b.textContent = '▶ Play: ' + s.name.replace(/\.[^.]+$/, ''); b.classList.remove('hidden'); }
+  else b.classList.add('hidden');
+}
+function toMenu() {
+  stopAudio(true); if (actx && actx.state === 'suspended') actx.resume();
+  state = 'menu'; hint(null); $('hud').classList.add('hidden'); showOnly('menu');
+  if (song) { const b = $('btnSaved'); b.dataset.current = '1'; b.textContent = '▶ Play: ' + song.name; b.classList.remove('hidden'); }
+}
+
+$('file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
+$('btnDemo').addEventListener('click', () => { const ctx = getCtx(); prepareSong(makeDemoBuffer(ctx), 'Demo track'); });
+$('btnSaved').addEventListener('click', async () => {
+  const ctx = getCtx();
+  if (song && $('btnSaved').dataset.current) { startLevel(); return; }
+  const s = await DB.get(); if (!s) return;
+  state = 'loading'; showOnly('loading'); $('loadtxt').textContent = 'Loading song…';
+  try { const buf = await decode(ctx, s.data.slice(0)); await prepareSong(buf, s.name.replace(/\.[^.]+$/, '')); $('btnSaved').dataset.current = '1'; }
+  catch (e) { state = 'menu'; showOnly('menu'); }
+});
+$('diff').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  difficulty = b.dataset.d;
+  for (const x of $('diff').children) x.classList.toggle('on', x === b);
+});
+$('offset').addEventListener('input', e => { offsetMs = +e.target.value; $('offv').textContent = offsetMs + ' ms'; });
+$('auto').addEventListener('change', e => { autoplay = e.target.checked; });
+$('btnCheckpoint').addEventListener('click', () => { resetRun(checkpoint); });
+$('btnRestart').addEventListener('click', () => { checkpoint = 0; resetRun(0); });
+$('btnMenu').addEventListener('click', toMenu);
+$('btnPauseMenu').addEventListener('click', toMenu);
+document.querySelectorAll('button').forEach(b => b.addEventListener('pointerdown', e => e.stopPropagation()));
+
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (['Space', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.code)) {
+    if (state === 'menu' || state === 'over') return;
+    e.preventDefault(); tap();
+  } else if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (state === 'playing') pause(); else if (state === 'paused') resume();
+  }
+});
+canvas.addEventListener('pointerdown', e => { e.preventDefault(); tap(); });
+$('hint').addEventListener('pointerdown', e => { e.preventDefault(); tap(); });
+$('pause').addEventListener('pointerdown', e => { if (e.target.tagName !== 'BUTTON') resume(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+// drag & drop
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; if (state === 'menu') $('drop').classList.remove('hidden'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').classList.add('hidden'); } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; $('drop').classList.add('hidden');
+  if (state === 'menu' && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+refreshSaved();
+
+/* ================= Loop ================= */
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (L && state !== 'menu' && state !== 'loading') {
+    const t = songTime(), s = t * L.v;
+    // game logic
+    if (state === 'playing') {
+      const next = L.nodes[k + 1];
+      if (autoplay && next && s >= next.s) turn();
+      else if (next && s > next.s + L.tol) die('miss');
+      if (state === 'playing' && t >= L.dur - 0.05) win();
+    }
+    // head
+    if (death) {
+      death.t += dt;
+      const p = death.p.clone().addScaledVector(death.d, L.v * Math.min(death.t, 0.6));
+      const fall = Math.max(0, death.t - 0.12);
+      head.position.set(p.x, 0.28 - 0.5 * 25 * fall * fall, p.z);
+      head.rotation.x += dt * 4 * Math.min(1, fall * 5);
+      setBox(curTrail, death.trailStart, death.p.clone().addScaledVector(death.d, L.v * Math.min(death.t, 0.12)), 0.5);
+    } else {
+      const p = state === 'won' ? pathPosRaw(L.nodes, L.dur * L.v) : headAlivePos(s);
+      head.position.set(p.x, 0.28, p.z); head.rotation.set(0, 0, 0);
+      setBox(curTrail, trailVerts[trailVerts.length - 1], p, 0.5);
+    }
+    // pulse
+    const fi = Math.max(0, Math.min(song.an.pulse.length - 1, Math.floor((t - song.an.offset) / song.an.hop)));
+    const pulse = state === 'playing' ? song.an.pulse[fi] : 0;
+    head.scale.setScalar(0.56 * (1 + 0.18 * pulse));
+    // colors
+    const pal = paletteAt(t, L.dur);
+    scene.background.copy(pal.bg).lerp(pal.plat, 0.08 * pulse);
+    scene.fog.color.copy(scene.background);
+    // platforms rising in
+    for (const seg of L.segs) {
+      const ahead = seg.sStart - s, behind = s - seg.sEnd;
+      if (ahead > 17 || behind > 35) { seg.mesh.visible = false; continue; }
+      seg.mesh.visible = true;
+      const r = Math.max(0, ahead - 9);
+      seg.mesh.position.y = -0.25 - r * r * 0.2;
+    }
+    for (const g of L.gems) { g.mesh.rotation.y += dt * 2; g.mesh.position.y = 0.9 + Math.sin(now / 300) * 0.12; }
+    L.gate.rotation.z += dt;
+    // camera
+    const target = head.position.clone(); target.y = Math.max(-2, Math.min(0, target.y));
+    target.x += 1.5; target.z += 1.5;
+    camTarget.lerp(target, 1 - Math.exp(-dt * 4));
+    cam.position.copy(camTarget).add(CAM_OFF); cam.lookAt(camTarget);
+    cam.zoom = 1 + pulse * 0.025; cam.updateProjectionMatrix();
+    if (state === 'playing') updateHud(t);
+  } else {
+    cam.position.copy(CAM_OFF); cam.lookAt(0, 0, 0);
+  }
+  updateParts(dt);
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
